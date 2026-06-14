@@ -1,4 +1,8 @@
 import OpenAI from "openai";
+import type {
+	ChatCompletionMessageParam,
+	ChatCompletionTool,
+} from "openai/resources";
 import pino from "pino";
 
 // NOTE: Logging to stdout breaks test. Redirect to stderr.
@@ -27,61 +31,85 @@ async function main() {
 	const model = process.env.OPENROUTER_MODEL ?? "anthropic/claude-haiku-4.5";
 	log.info({ model, baseURL, promptLength: prompt.length }, "request start");
 
-	const response = await client.chat.completions.create({
-		model: model,
-		max_tokens: 7000,
-		messages: [
-			{ role: "system", content: `You are model: ${model}` },
-			{ role: "user", content: prompt },
-		],
-		tools: [
-			{
-				type: "function",
-				function: {
-					name: "Read",
-					description: "Read and return the contents of a file",
-					parameters: {
-						type: "object",
-						properties: {
-							file_path: {
-								type: "string",
-								description: "The path to the file to read",
-							},
+	const messages: Array<ChatCompletionMessageParam> = [
+		{ role: "system", content: `You are model: ${model}` },
+		{ role: "user", content: prompt },
+	];
+	const tools: Array<ChatCompletionTool> = [
+		{
+			type: "function",
+			function: {
+				name: "Read",
+				description: "Read and return the contents of a file",
+				parameters: {
+					type: "object",
+					properties: {
+						file_path: {
+							type: "string",
+							description: "The path to the file to read",
 						},
-						required: ["file_path"],
 					},
+					required: ["file_path"],
 				},
 			},
-		],
-	});
-
-	if (!response.choices?.length) throw new Error("no choices in response");
-
-	const choice = response.choices[0];
-	log.info(
-		{
-			finishReason: choice.finish_reason,
-			usage: response.usage,
-			toolCalls: choice.message.tool_calls?.length ?? 0,
 		},
-		"request complete",
-	);
+	];
 
-	const toolCalls = choice.message.tool_calls;
-	if (toolCalls?.length) {
-		const toolCall = toolCalls[0];
-		
-		if (toolCall.type === "function" && toolCall.function.name === "Read") {
-			const functionArguments = JSON.parse(toolCall.function.arguments);
-			const filePath = functionArguments.file_path;
-			const fileContents = await Bun.file(filePath).text();
-			process.stdout.write(fileContents);
-		} else {
-			console.error("No tool calls found for this command", toolCalls);
+	while (true) {
+		const response = await client.chat.completions.create({
+			model,
+			max_completion_tokens: 7000,
+			messages,
+			tools,
+		});
+		if (!response.choices?.length) throw new Error("no choices in response");
+
+		const choice = response.choices[0];
+		const message = choice.message;
+
+		messages.push({
+			role: "assistant",
+			content: message.content ?? null,
+			...(message.tool_calls ? { tool_calls: message.tool_calls } : {}),
+		});
+
+		log.info(
+			{
+				finishReason: choice.finish_reason,
+				usage: response.usage,
+				toolCalls: message.tool_calls?.length ?? 0,
+			},
+			"request complete",
+		);
+
+		if (message.tool_calls?.length) {
+			for (const toolCall of message.tool_calls) {
+				if (toolCall.type === "function") {
+					const fnName = toolCall.function.name;
+					const args = JSON.parse(toolCall.function.arguments);
+					if (fnName === "Read") {
+						const filePath = args.file_path;
+						const contents = await Bun.file(filePath).text();
+						messages.push({
+							role: "tool",
+							tool_call_id: toolCall.id,
+							content: contents,
+						});
+					}
+				}
+			}
+			continue;
 		}
-	} else {
-		console.log(choice.message.content);
+
+		if (message.content) {
+			process.stdout.write(message.content);
+			process.stdout.write("\n");
+		}
+		break;
 	}
 }
 
-main();
+main().catch((err) => {
+	log.error({ err }, "fatal");
+	process.exit(1);
+});
