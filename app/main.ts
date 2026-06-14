@@ -69,8 +69,10 @@ async function main() {
 
 	const toolCalls = choice.message.tool_calls;
 	if (toolCalls?.length) {
-		if (toolCalls[0].function.name === "Read") {
-			const functionArguments = JSON.parse(toolCalls[0].function.arguments);
+		const toolCall = toolCalls[0];
+		
+		if (toolCall.type === "function" && toolCall.function.name === "Read") {
+			const functionArguments = JSON.parse(toolCall.function.arguments);
 			const filePath = functionArguments.file_path;
 			const fileContents = await Bun.file(filePath).text();
 			process.stdout.write(fileContents);
