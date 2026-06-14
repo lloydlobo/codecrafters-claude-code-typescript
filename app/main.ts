@@ -77,9 +77,9 @@ async function main() {
 		} else {
 			console.error("No tool calls found for this command", toolCalls);
 		}
+	} else {
+		console.log(choice.message.content);
 	}
-
-	console.log(choice.message.content);
 }
 
 main();
