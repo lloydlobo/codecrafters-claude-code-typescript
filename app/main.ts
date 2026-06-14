@@ -22,6 +22,10 @@ type WriteArgs = {
 	content: string;
 };
 
+type BashArgs = {
+	command: string;
+};
+
 async function main() {
 	const [, , flag, prompt] = process.argv;
 
@@ -88,6 +92,23 @@ async function main() {
 				},
 			},
 		},
+		{
+			type: "function",
+			function: {
+				name: "Bash",
+				description: "Execute a shell command",
+				parameters: {
+					type: "object",
+					required: ["command"],
+					properties: {
+						command: {
+							type: "string",
+							description: "The command to execute",
+						},
+					},
+				},
+			},
+		},
 	];
 
 	while (true) {
@@ -139,6 +160,31 @@ async function main() {
 
 							await Bun.write(destination, input);
 							result = `Wrote file: ${destination}`;
+							break;
+						}
+						case "Bash": {
+							const { command } = JSON.parse(
+								toolCall.function.arguments,
+							) as BashArgs;
+
+							// sh -c is required because the model will send a shell command string like:
+							//     rm README_old.md
+							const proc = Bun.spawn({
+								cmd: ["sh", "-c", command],
+								stdout: "pipe",
+								stderr: "pipe",
+							});
+
+							const [stdout, stderr, exitCode] = await Promise.all([
+								new Response(proc.stdout).text(),
+								new Response(proc.stderr).text(),
+								proc.exited, // returns the exit code.
+							]);
+
+							result =
+								exitCode === 0
+									? stdout || "Command executed successfully"
+									: stderr || `Command failed with exit code ${exitCode}`;
 							break;
 						}
 						default:
