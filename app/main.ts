@@ -1,7 +1,12 @@
 import OpenAI from "openai";
 import pino from "pino";
 
-const log = pino({ level: process.env.LOG_LEVEL ?? "info" });
+const log = pino(
+	{
+		level: process.env.LOG_LEVEL ?? "info",
+	},
+	pino.destination(2), // fd 2 = stderr
+);
 
 async function main() {
 	const [, , flag, prompt] = process.argv;
