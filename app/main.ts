@@ -1,6 +1,7 @@
 import OpenAI from "openai";
 import pino from "pino";
 
+// NOTE: Logging to stdout breaks test. Redirect to stderr.
 const log = pino(
 	{
 		level: process.env.LOG_LEVEL ?? "info",
@@ -65,6 +66,18 @@ async function main() {
 		},
 		"request complete",
 	);
+
+	const toolCalls = choice.message.tool_calls;
+	if (toolCalls?.length) {
+		if (toolCalls[0].function.name === "Read") {
+			const functionArguments = JSON.parse(toolCalls[0].function.arguments);
+			const filePath = functionArguments.file_path;
+			const fileContents = await Bun.file(filePath).text();
+			process.stdout.write(fileContents);
+		} else {
+			console.error("No tool calls found for this command", toolCalls);
+		}
+	}
 
 	console.log(choice.message.content);
 }
