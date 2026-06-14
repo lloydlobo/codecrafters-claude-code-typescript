@@ -13,26 +13,40 @@ const log = pino(
 	pino.destination(2), // fd 2 = stderr
 );
 
+type ReadArgs = {
+	file_path: string;
+};
+
+type WriteArgs = {
+	file_path: string;
+	content: string;
+};
+
 async function main() {
 	const [, , flag, prompt] = process.argv;
-	const apiKey = process.env.OPENROUTER_API_KEY;
-	const baseURL =
-		process.env.OPENROUTER_BASE_URL ?? "https://openrouter.ai/api/v1";
 
-	if (!apiKey) {
-		throw new Error("OPENROUTER_API_KEY is not set");
-	}
 	if (flag !== "-p" || !prompt) {
 		throw new Error("error: -p flag is required");
 	}
 
-	const client = new OpenAI({ apiKey: apiKey, baseURL: baseURL });
+	const {
+		OPENROUTER_API_KEY: apiKey,
+		OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1",
+		OPENROUTER_MODEL: model = "anthropic/claude-haiku-4.5",
+	} = process.env;
 
-	const model = process.env.OPENROUTER_MODEL ?? "anthropic/claude-haiku-4.5";
-	log.info({ model, baseURL, promptLength: prompt.length }, "request start");
+	if (!apiKey) {
+		throw new Error("OPENROUTER_API_KEY is not set");
+	}
+
+	const client = new OpenAI({ apiKey: apiKey, baseURL: OPENROUTER_BASE_URL });
+
+	log.info(
+		{ model, baseUrl: OPENROUTER_BASE_URL, promptLength: prompt.length },
+		"request start",
+	);
 
 	const messages: Array<ChatCompletionMessageParam> = [
-		{ role: "system", content: `You are model: ${model}` },
 		{ role: "user", content: prompt },
 	];
 	const tools: Array<ChatCompletionTool> = [
@@ -50,6 +64,27 @@ async function main() {
 						},
 					},
 					required: ["file_path"],
+				},
+			},
+		},
+		{
+			type: "function",
+			function: {
+				name: "Write",
+				description: "Write content to a file",
+				parameters: {
+					type: "object",
+					required: ["file_path", "content"],
+					properties: {
+						file_path: {
+							type: "string",
+							description: "The path of the file to write to",
+						},
+						content: {
+							type: "string",
+							description: "The content to write to the file",
+						},
+					},
 				},
 			},
 		},
@@ -84,19 +119,41 @@ async function main() {
 
 		if (message.tool_calls?.length) {
 			for (const toolCall of message.tool_calls) {
-				if (toolCall.type === "function") {
-					const fnName = toolCall.function.name;
-					const args = JSON.parse(toolCall.function.arguments);
-					if (fnName === "Read") {
-						const filePath = args.file_path;
-						const contents = await Bun.file(filePath).text();
-						messages.push({
-							role: "tool",
-							tool_call_id: toolCall.id,
-							content: contents,
-						});
+				if (toolCall.type !== "function") continue;
+
+				let result: string;
+				try {
+					switch (toolCall.function.name) {
+						case "Read": {
+							const { file_path: path } = JSON.parse(
+								toolCall.function.arguments,
+							) as ReadArgs;
+
+							result = await Bun.file(path).text();
+							break;
+						}
+						case "Write": {
+							const { file_path: destination, content: input } = JSON.parse(
+								toolCall.function.arguments,
+							) as WriteArgs;
+
+							await Bun.write(destination, input);
+							result = `Wrote file: ${destination}`;
+							break;
+						}
+						default:
+							result = `Unknown tool: ${toolCall.function.name}`;
+							break;
 					}
+				} catch (err) {
+					result = `Tool execution failed: ${String(err)}`;
 				}
+
+				messages.push({
+					role: "tool",
+					tool_call_id: toolCall.id,
+					content: result,
+				});
 			}
 			continue;
 		}
